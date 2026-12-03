@@ -712,6 +712,18 @@ func backgroundFetchKey(bucket, key string, expected uint64) string {
 	return fmt.Sprintf("bg:%s/%s|%d", bucket, key, expected)
 }
 
+// absentWarmFetchKey is the coalescing key for absence-gated read-miss warms.
+// Each lookup of an absent entry returns a fresh token (a clock stamp under
+// legacy coordination, a counter under CAS), so keying these warms on their
+// token never coalesced them: a large object read as many ranged misses
+// started one whole-object fetch per miss, all running at once. Every such
+// warm has the same commit semantics (put-if-absent, ordered after its own
+// look), so one in flight stands for the rest. Dropping a later one only skips
+// a cache write, which is always safe; the next miss after it ends warms again.
+func absentWarmFetchKey(bucket, key string) string {
+	return fmt.Sprintf("bg:%s/%s|absent", bucket, key)
+}
+
 // cached as public-read (see fetchFullObjectToCache); accessKey/secretKey are then
 // ignored. Pass anonymous=true exactly when the triggering request was anonymous, so
 // public-read is only ever inferred from a confirmed anonymous read.
@@ -723,10 +735,21 @@ func (s *Service) triggerBackgroundCacheFetch(bucket, key, accessKey, secretKey 
 	// newer fence (its token predates it) and the repair that would have
 	// fixed the surviving state never runs. Distinct-precondition fetches for
 	// one key are bounded by the distinct races that spawned them, and each is
-	// budget-gated like any populate; identical triggers (a read-miss stampede)
-	// still coalesce to one fetch.
-	bcastKey := backgroundFetchKey(bucket, key, expected)
+	// budget-gated like any populate. Absence-gated read-miss warms carry a
+	// fresh token on every look, so they go through triggerAbsentWarm instead.
+	s.startBackgroundCacheFetch(backgroundFetchKey(bucket, key, expected), bucket, key, accessKey, secretKey, anonymous, prio, expected)
+}
 
+// triggerAbsentWarm starts the background fetch a read miss asks for after
+// finding no cache entry. tok is the absence token from that look. All such
+// warms of one object share one fetch; see absentWarmFetchKey.
+func (s *Service) triggerAbsentWarm(bucket, key, accessKey, secretKey string, anonymous bool, tok uint64) {
+	s.startBackgroundCacheFetch(absentWarmFetchKey(bucket, key), bucket, key, accessKey, secretKey, anonymous, priorityReadMiss, tok)
+}
+
+// startBackgroundCacheFetch runs one deduplicated background fetch under
+// bcastKey: while a fetch with that key is in flight, later calls are no-ops.
+func (s *Service) startBackgroundCacheFetch(bcastKey, bucket, key, accessKey, secretKey string, anonymous bool, prio populatePriority, expected uint64) {
 	// Atomic check-and-set: if key exists, an equivalent fetch is already in progress
 	if _, loaded := s.activeBackgroundFetches.LoadOrStore(bcastKey, struct{}{}); loaded {
 		log.Debug().Str("bucket", bucket).Str("key", key).Uint64("expected", expected).Msg("Equivalent background fetch already in progress, coalescing")
