@@ -415,7 +415,7 @@ func (s *Service) fetchAndBroadcast(
 				// Absent-gated, carrying the absence TOKEN (ocache v1.13.0):
 				// the warm is ordered against a fenced delete landing after
 				// this look, where a bare put-if-absent would recreate over it.
-				s.triggerBackgroundCacheFetch(bucket, key, accessKey, secretKey, hasNoAuthCredentials(r), priorityReadMiss, tok)
+				s.triggerAbsentWarm(bucket, key, accessKey, secretKey, hasNoAuthCredentials(r), tok)
 			}
 		}
 	}
@@ -967,7 +967,7 @@ func (s *Service) handleRangeWithBackgroundCache(
 				// Absent-gated, carrying the absence TOKEN (ocache v1.13.0):
 				// the warm is ordered against a fenced delete landing after
 				// this look, where a bare put-if-absent would recreate over it.
-				s.triggerBackgroundCacheFetch(bucket, key, accessKey, secretKey, hasNoAuthCredentials(r), priorityReadMiss, tok)
+				s.triggerAbsentWarm(bucket, key, accessKey, secretKey, hasNoAuthCredentials(r), tok)
 			}
 		}()
 	}
