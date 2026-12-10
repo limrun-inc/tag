@@ -27,6 +27,14 @@ const (
 	handlerCountMask   uint64 = handlerStoppingBit - 1
 )
 
+// The readiness and liveness endpoints sit under /health, which already keeps
+// a bucket of that name from being listed. They hide two object keys in that
+// bucket from reads and take no other bucket name away.
+const (
+	readyPath = "/health/ready"
+	livePath  = "/health/live"
+)
+
 // Server is the HTTP server for S3-compatible API.
 type Server struct {
 	service      *proxy.Service
@@ -39,6 +47,9 @@ type Server struct {
 	// admissionSem bounds concurrently-served S3 requests. nil disables admission
 	// control (unlimited).
 	admissionSem chan struct{}
+	// health answers the readiness and liveness endpoints. nil reports healthy,
+	// which is what a gateway without a cache is.
+	health HealthChecker
 
 	handlerState    atomic.Uint64
 	handlerDoneOnce sync.Once
@@ -74,6 +85,19 @@ func NewServer(service *proxy.Service, bindIP string, port int, pprofEnabled boo
 		},
 	}
 	return s
+}
+
+// HealthChecker reports whether this node should receive traffic and whether
+// it should keep running.
+type HealthChecker interface {
+	Ready() error
+	Live() error
+}
+
+// SetHealth sets what the readiness and liveness endpoints report. Call it
+// before Start.
+func (s *Server) SetHealth(h HealthChecker) {
+	s.health = h
 }
 
 // SetTLS configures TLS certificate and key files.
@@ -161,7 +185,8 @@ func (s *Server) admissionMiddleware(next http.Handler) http.Handler {
 
 // isExemptFromAdmission reports whether a request is a non-S3 operational
 // endpoint that must not be subject to admission control. It is a positive
-// allowlist of the operational routes (/health, /metrics, /debug/pprof/*); every
+// allowlist of the operational routes (/health and the two paths under it,
+// /metrics, /debug/pprof/*); every
 // other route — including S3 object, bucket, and service-level ListBuckets ("/")
 // operations — is subject to admission.
 //
@@ -182,7 +207,7 @@ func isOperationalRoute(route *mux.Route) bool {
 	if err != nil {
 		return false
 	}
-	return tmpl == "/health" || tmpl == "/metrics" || strings.HasPrefix(tmpl, "/debug/pprof/")
+	return tmpl == "/health" || tmpl == readyPath || tmpl == livePath || tmpl == "/metrics" || strings.HasPrefix(tmpl, "/debug/pprof/")
 }
 
 // rejectShutdownRequest keeps S3 errors in TAG's XML wire format while leaving
@@ -227,6 +252,8 @@ func (s *Server) setupRouter() *mux.Router {
 
 	// Health check endpoint. HEAD too: the image HEALTHCHECK's `wget --spider` sends HEAD.
 	r.HandleFunc("/health", s.handleHealth).Methods("GET", "HEAD")
+	r.HandleFunc(readyPath, s.handleReady).Methods("GET", "HEAD")
+	r.HandleFunc(livePath, s.handleLive).Methods("GET", "HEAD")
 
 	// Metrics endpoint for Prometheus
 	r.Handle("/metrics", promhttp.Handler()).Methods("GET")
@@ -492,6 +519,33 @@ func handleWithError(w http.ResponseWriter, r *http.Request, handler func(http.R
 
 // handleHealth handles health check requests.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeHealth(w, nil)
+}
+
+// handleReady answers the readiness probe. A failing node leaves the Service
+// endpoints and stops receiving new connections.
+func (s *Server) handleReady(w http.ResponseWriter, _ *http.Request) {
+	var err error
+	if s.health != nil {
+		err = s.health.Ready()
+	}
+	writeHealth(w, err)
+}
+
+// handleLive answers the liveness probe. A failing node is restarted.
+func (s *Server) handleLive(w http.ResponseWriter, _ *http.Request) {
+	var err error
+	if s.health != nil {
+		err = s.health.Live()
+	}
+	writeHealth(w, err)
+}
+
+func writeHealth(w http.ResponseWriter, err error) {
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write([]byte("OK")); err != nil {
 		log.Debug().Err(err).Msg("Failed to write health response")

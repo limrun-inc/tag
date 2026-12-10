@@ -156,6 +156,15 @@ var (
 		},
 	)
 
+	// HealthProbeFailures counts failed probes of the cache disk. A node whose
+	// probes keep failing reports itself unready and then asks for a restart.
+	HealthProbeFailures = promauto.NewCounter(
+		prometheus.CounterOpts{
+			Name: "tag_health_probe_failures_total",
+			Help: "Total failed health probes of the cache disk",
+		},
+	)
+
 	// TieredUpstreamReadShed counts tiered-mode upstream-tier GETs shed with 503
 	// SlowDown because the server.max_upstream_reads limit was saturated.
 	TieredUpstreamReadShed = promauto.NewCounter(
