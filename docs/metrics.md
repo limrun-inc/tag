@@ -684,6 +684,22 @@ rate(tag_bytes_transferred_total[5m])
 rate(tag_bytes_transferred_total{direction="out"}[5m])
 ```
 
+### Health Metrics
+
+#### tag_health_probe_failures_total
+
+**Type:** Counter
+
+Failed probes of the cache disk. A node fails `/health/ready` after three
+failures in a row and `/health/live` after five minutes of them.
+
+**Example queries:**
+
+```promql
+# Nodes whose cache disk is failing probes
+increase(tag_health_probe_failures_total[5m]) > 0
+```
+
 ## Prometheus Configuration
 
 ```yaml

@@ -22,6 +22,7 @@ import (
 	"github.com/tigrisdata/tag/cache"
 	"github.com/tigrisdata/tag/config"
 	"github.com/tigrisdata/tag/handlers"
+	"github.com/tigrisdata/tag/health"
 	"github.com/tigrisdata/tag/metrics"
 	"github.com/tigrisdata/tag/proxy"
 	"google.golang.org/grpc"
@@ -240,6 +241,7 @@ func main() {
 
 	// 2. Initialize cache (embedded or disabled based on config)
 	var objectCache *cache.Cache
+	var cacheHealth *health.Checker
 
 	if cfg.Cache.IsEnabled() {
 		log.Info().
@@ -305,6 +307,9 @@ func main() {
 			log.Warn().Err(err).Msg("Embedded cache not fully ready, continuing anyway")
 		}
 		readyCancel()
+
+		cacheHealth = health.NewChecker(embeddedCache.IsReady, cfg.Cache.DiskPath)
+		go cacheHealth.Run(ctx)
 
 		// Wrap embedded cache with the cache.Cache interface.
 		objectCache = cache.NewCacheWithClient(newEmbeddedBlockCacheClient(embeddedCache), &cfg.Cache)
@@ -379,6 +384,9 @@ func main() {
 	server := handlers.NewServer(service, cfg.Server.BindIP, cfg.Server.HTTPPort, cfg.Server.PprofEnabled, cfg.Server.MaxInflightRequests)
 	if cfg.Server.TLSEnabled() {
 		server.SetTLS(cfg.Server.TLSCertFile, cfg.Server.TLSKeyFile)
+	}
+	if cacheHealth != nil {
+		server.SetHealth(cacheHealth)
 	}
 
 	// Start HTTP server in goroutine

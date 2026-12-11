@@ -298,6 +298,18 @@ GET /health
 
 Returns `200 OK` when healthy. The StatefulSet configures both readiness and liveness probes against this endpoint.
 
+`/health` answers `200 OK` whenever the process serves HTTP. Two more endpoints report on the cache, and each answers `503` when its check fails:
+
+```
+GET /health/ready
+GET /health/live
+```
+
+- `/health/ready` fails when this node is not an active member of the cache ring, or when three probes of the cache disk in a row failed. Point the readiness probe at it to stop sending new connections to such a node.
+- `/health/live` fails after the cache disk has failed every probe for five minutes. Point the liveness probe at it to restart such a node. On shutdown the node leaves the ring, so its keys move to another member.
+
+The disk probe rewrites and flushes one 4 KiB file in the cache directory every ten seconds. A probe that takes longer than five seconds counts as failed, and a full disk passes. Both checks look at this node only: an upstream outage or an unhealthy peer never fails them, so they cannot take every replica out at once. With the cache disabled both endpoints always answer `200 OK`. Failed probes are counted in `tag_health_probe_failures_total`.
+
 ### Monitoring
 
 TAG exposes Prometheus metrics at `/metrics`. The StatefulSet includes Prometheus annotations for automatic scraping.
