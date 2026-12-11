@@ -133,6 +133,53 @@ func TestRunCountsAStalledProbeAsFailedUntilAFreshProbePasses(t *testing.T) {
 	waitFor("the node stayed unready after a probe passed in time", func() bool { return c.Ready() == nil })
 }
 
+func TestRunCountsAProbeThatStalledAndThenFailedOnce(t *testing.T) {
+	clock := time.Unix(0, 0)
+	c := newTestChecker(true, &clock)
+	// The timeout leaves room to release the first probe between two stalls.
+	c.timeout = 200 * time.Millisecond
+	var started atomic.Int32
+	releaseFirst, releaseSecond := make(chan struct{}), make(chan struct{})
+	c.probe = func() error {
+		switch started.Add(1) {
+		case 1:
+			<-releaseFirst
+			return errors.New("input/output error")
+		case 2:
+			<-releaseSecond
+		}
+		return nil
+	}
+	failures := func() int {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.failures
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer close(releaseSecond)
+	go c.Run(ctx)
+
+	deadline := time.Now().Add(5 * time.Second)
+	waitFor := func(what string, done func() bool) {
+		t.Helper()
+		for !done() {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+			time.Sleep(100 * time.Microsecond)
+		}
+	}
+
+	waitFor("the stalled probe was not counted", func() bool { return failures() == 1 })
+	close(releaseFirst)
+	waitFor("no probe started after the stalled one returned", func() bool { return started.Load() == 2 })
+	if n := failures(); n != 1 {
+		t.Fatalf("one probe that stalled and then failed counted %d times, want 1", n)
+	}
+}
+
 func TestDiskProbe(t *testing.T) {
 	dir := t.TempDir()
 	probe := diskProbe(dir)

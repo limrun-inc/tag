@@ -26,7 +26,8 @@ const (
 	// hold a write forever instead of returning an error.
 	probeTimeout = 5 * time.Second
 
-	// readyFailures consecutive failed probes take the node out of rotation.
+	// readyFailures failed checks in a row take the node out of rotation. A
+	// probe that is still out fails every check until it returns.
 	readyFailures = 3
 
 	// liveFailureWindow is how long probes must keep failing before the node
@@ -89,8 +90,9 @@ func (c *Checker) Run(ctx context.Context) {
 		select {
 		case err := <-results:
 			// A probe that returns after its timeout already counted as failed.
-			// Its late success must not pass a disk that takes minutes to flush.
-			if !stalled || err != nil {
+			// Its late success must not pass a disk that takes minutes to flush,
+			// and its late error must not count the same probe again.
+			if !stalled {
 				c.record(err)
 			}
 			pending, stalled = false, false
@@ -158,14 +160,14 @@ func (c *Checker) Live() error {
 }
 
 // diskProbe returns a probe that rewrites one block of a file under dir and
-// flushes it to the device. A full disk passes: a full cache still serves what
-// it holds, and a restart would not free any space.
+// flushes it to the device. A full disk or an exhausted quota passes: a full
+// cache still serves what it holds, and a restart would not free any space.
 func diskProbe(dir string) func() error {
 	path := filepath.Join(dir, probeFileName)
 	block := make([]byte, 4096)
 	return func() error {
 		err := writeAndSync(path, block)
-		if errors.Is(err, syscall.ENOSPC) {
+		if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
 			return nil
 		}
 		return err
