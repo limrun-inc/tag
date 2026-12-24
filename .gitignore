@@ -1,6 +1,8 @@
 # Generated files
 *.pb.go
 *.pb.gw.go
+# Carried module copies keep the generated files they were published with.
+!third_party/**/*.pb.go
 
 # Go build artifacts
 /tag
