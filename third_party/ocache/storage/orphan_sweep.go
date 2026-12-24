@@ -14,10 +14,16 @@ import (
 )
 
 // orphanSweepInterval is how often the orphan sweep runs after the startup
-// pass. Orphans are rare single files (a crash inside the write-to-commit
-// window, a CAS put that could not confirm its outcome), so nothing is gained
-// by reclaiming one within the hour; the backlog case is the startup pass.
-const orphanSweepInterval = 24 * time.Hour
+// pass.
+//
+// limrun: 1 hour instead of upstream's 24. Upstream treats orphans as rare
+// single files, but concurrent Puts of one key also leave one (putLow reads
+// the previous row and writes the new one with no per-key lock, so neither
+// writer queues the other's file), and several gateways warming the same
+// multi-GB object do that all day: 120-150 GB of orphans per node per day,
+// none of it counted by the disk cap. The sweep runs inside the hourly
+// reconcile, so one hour is the shortest interval this constant can give.
+const orphanSweepInterval = 1 * time.Hour
 
 // orphanGraceWindow is how recently a raw file must have been written for the
 // sweep to leave it alone even though no metadata row references it. Put
