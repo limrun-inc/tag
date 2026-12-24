@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package storage;
+
+option go_package = "github.com/tigrisdata/ocache/storage/proto;proto";
+
+// ValueType indicates where the value bytes are stored.
+enum ValueType {
+  INLINE = 0;     // Value is stored directly in the `data` field.
+  RAW_FILE = 1;   // Value is stored in an external raw file referenced by `raw_file_path`.
+  SEGMENT = 2;    // Value is stored inside a segment file referenced by `segment_path`.
+}
+
+// ValueMessage is a proto-encoded value for storage
+message ValueMessage {
+  ValueType value_type = 1; // Location of the value bytes
+  bytes data = 2; // The actual value bytes
+  int64 expiry = 3; // Expiry timestamp (unix seconds), 0 if no expiry
+  // raw_file_path: path to the external raw file storing the value.
+  //
+  // Invariant for STORED values:
+  //   - Non-empty iff value_type == RAW_FILE.
+  //   - Always empty for INLINE and SEGMENT.
+  //
+  // Overload for MERGE OPERANDS:
+  //   - On a SEGMENT-typed merge operand written by the background
+  //     compactor, raw_file_path carries the CAS precondition (the
+  //     raw-file path the compactor observed when it began migrating
+  //     this entry). The merge operator (mergeMetadataCAS) compares it
+  //     against the current base's raw_file_path to decide whether to
+  //     apply the rewrite, and clears it before persisting the result.
+  //     This overload is confined to transient merge operands — stored
+  //     SEGMENT values never carry raw_file_path.
+  string raw_file_path = 4;
+  string segment_path = 5; // Optional: segment file storing the value for large objects (if used)
+  int64 segment_offset = 6; // Byte offset within the segment where the value starts
+  int64 value_length = 7; // Length of the value in bytes within the segment
+  uint32 checksum = 8; // CRC32 checksum of the value
+
+  // version: owner-assigned monotonic stamp, set on every successful write
+  // (issue #254). 0 on entries written by pre-versioning binaries; the API
+  // reports those as the legacy sentinel (merge.VersionLegacy) so 0 can keep
+  // meaning "absent" in CAS preconditions. Compaction/recompaction copy this
+  // field unchanged: storage migration is not a write.
+  uint64 version = 9;
+
+  // op_type / cas_expected_version: MERGE-OPERAND-ONLY fields (always zero on
+  // stored values, like raw_file_path on stored SEGMENT values). A CAS operand
+  // carries the full new value plus op_type and the expected version; the
+  // merge operator (mergeMetadataCAS) resolves it against the base
+  // deterministically and strips these fields from the persisted result.
+  MetaOp op_type = 10;
+  uint64 cas_expected_version = 11;
+}
+
+// MetaOp discriminates merge-operand kinds on metadata keys. The zero value
+// keeps every stored value and every pre-existing operand (the compactor's
+// path-preconditioned rewrites) well-formed with no migration.
+enum MetaOp {
+  META_OP_NONE = 0;       // plain value / legacy operand
+  META_OP_CAS_PUT = 1;    // apply operand iff base version matches cas_expected_version
+  META_OP_CAS_DELETE = 2; // tombstone base iff its version matches cas_expected_version
+}
+
+// SyncEntry tracks a file pending sync in the sync index
+message SyncEntry {
+  string metadata_key = 1; // Key to fetch metadata for validation
+  int64 timestamp = 2; // Unix timestamp when file was written
+}
+
+// DeleteIndexEntry tracks deleted entries in a segment for garbage collection
+message DeleteIndexEntry {
+  int64 deleted_entries = 1; // Number of deleted entries in this segment
+  int64 deleted_bytes = 2; // Total bytes of deleted entries in this segment
+}
