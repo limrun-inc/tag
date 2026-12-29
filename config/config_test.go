@@ -1597,3 +1597,45 @@ func TestLoad_PopulateShedDiskRatioDefaultAndEnv(t *testing.T) {
 		t.Errorf("Cache.PopulateShedDiskRatio = %v, want -1 (disabled)", cfg.Cache.PopulateShedDiskRatio)
 	}
 }
+
+func TestDirectAdvertise(t *testing.T) {
+	for name, tc := range map[string]struct {
+		port    int
+		addr    string
+		wantErr bool
+	}{
+		"address and port":     {8443, "203.0.113.7:30040", false},
+		"IPv6 address":         {8443, "[2001:db8::7]:8443", false},
+		"port missing":         {0, "203.0.113.7:8443", true},
+		"port out of range":    {70000, "203.0.113.7:8443", true},
+		"address missing":      {8443, "", true},
+		"host name":            {8443, "tag.example.com:8443", true},
+		"address without port": {8443, "203.0.113.7", true},
+		"unspecified address":  {8443, "0.0.0.0:8443", true},
+		"advertised port zero": {8443, "203.0.113.7:0", true},
+	} {
+		server := ServerConfig{DirectPort: tc.port, DirectAdvertiseAddr: tc.addr}
+		if !server.DirectConfigured() {
+			t.Errorf("%s: not reported as configured", name)
+		}
+		if _, err := server.DirectAdvertise(); (err != nil) != tc.wantErr {
+			t.Errorf("%s: DirectAdvertise() error = %v, want error %v", name, err, tc.wantErr)
+		}
+	}
+	if (&ServerConfig{}).DirectConfigured() {
+		t.Error("an empty config reports a direct listener")
+	}
+}
+
+func TestInvalidDirectListenerEnvPassesValidation(t *testing.T) {
+	t.Setenv("TAG_DIRECT_PORT", "not-a-port")
+	t.Setenv("TAG_DIRECT_ADVERTISE_ADDR", "tag.example.com:8443")
+	// NewDefault panics on a configuration that fails validation.
+	cfg := NewDefault()
+	if !cfg.Server.DirectConfigured() {
+		t.Fatal("the invalid setting was dropped instead of being reported at start")
+	}
+	if _, err := cfg.Server.DirectAdvertise(); err == nil {
+		t.Fatal("an invalid port and a host name were accepted")
+	}
+}

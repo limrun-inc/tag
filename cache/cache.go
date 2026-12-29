@@ -25,6 +25,13 @@ type localityChecker interface {
 	IsLocal(key string) bool
 }
 
+// keyOwnerLocator is an optional CacheClient capability: it names the node that
+// owns a key, either the local node or a peer by its cluster gRPC address. The
+// embedded ocache cluster client implements it.
+type keyOwnerLocator interface {
+	KeyOwner(key string) (local bool, peerAddr string, err error)
+}
+
 // blockBytePutter is an optional CacheClient capability for a fully staged block.
 // A client returns handled=false when its deployment-specific byte path cannot
 // safely accept the request; Cache then uses the normal CacheClient path.
@@ -584,6 +591,22 @@ func (c *Cache) recordServeLocality(bodyKey string) {
 	} else {
 		metrics.RecordCacheServeLocality(metrics.LocalityRemote)
 	}
+}
+
+// BodyOwner names the node that holds an entry's whole body: the local node, or
+// a peer by its cluster gRPC address. known is false when no single node holds
+// it, which is the case for a block-cached entry, or when the client cannot
+// tell.
+func (c *Cache) BodyOwner(bucket, key string, meta *CachedObjectMeta) (local bool, peerAddr string, known bool) {
+	locator, ok := c.client.(keyOwnerLocator)
+	if !ok || meta.BlockSize > 0 {
+		return false, "", false
+	}
+	local, peerAddr, err := locator.KeyOwner(MakeBodyKey(bucket, key, meta.BodyDiscriminator()))
+	if err != nil || (!local && peerAddr == "") {
+		return false, "", false
+	}
+	return local, peerAddr, true
 }
 
 // IsBlockLocal reports whether the given block is owned by this node. known is

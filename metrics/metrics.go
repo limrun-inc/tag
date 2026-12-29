@@ -282,6 +282,43 @@ var (
 		},
 	)
 
+	// DirectListenerUp is 1 while the direct read listener serves and 0 when it
+	// is configured but not serving. It is registered only on a node configured
+	// with a direct listener, so its absence means none was asked for.
+	DirectListenerUp = prometheus.NewGauge(
+		prometheus.GaugeOpts{
+			Name: "tag_direct_listener_up",
+			Help: "1 while the configured direct read listener is serving, 0 when it is configured but not serving",
+		},
+	)
+
+	// DirectOffers counts the answers to clients that asked for an object's
+	// direct listener, by what the node could offer.
+	DirectOffers = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "tag_direct_offers_total",
+			Help: "Answers to clients asking for an object's direct listener: local (this node owns the object), peer (the owning peer's listener), no_listener (the owner has none serving), no_owner (no single node holds the object), peer_error (the owner did not answer)",
+		},
+		[]string{"result"},
+	)
+
+	// DirectResponses counts responses on the direct read listener by status code.
+	DirectResponses = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "tag_direct_responses_total",
+			Help: "Responses served on the direct read listener, by HTTP status code",
+		},
+		[]string{"code"},
+	)
+
+	// DirectBytes counts response body bytes sent on the direct read listener.
+	DirectBytes = promauto.NewCounter(
+		prometheus.CounterOpts{
+			Name: "tag_direct_bytes_total",
+			Help: "Response body bytes sent on the direct read listener",
+		},
+	)
+
 	// CacheServeLocality counts cache body reads by whether this node owns the
 	// key (served from local storage) or must pull it from a peer over gRPC. In
 	// a cluster a high "remote" share is the cross-node data-plane cost; in
@@ -633,6 +670,20 @@ func RecordCachePopulateSkipped(source string) {
 // RecordCachePopulateDiskShed records a populate shed by the disk-usage guard.
 func RecordCachePopulateDiskShed(source string) {
 	CachePopulateDiskShed.WithLabelValues(source).Inc()
+}
+
+// Results of an ask for an object's direct listener, as DirectOffers labels them.
+const (
+	DirectOfferLocal      = "local"
+	DirectOfferPeer       = "peer"
+	DirectOfferNoListener = "no_listener"
+	DirectOfferNoOwner    = "no_owner"
+	DirectOfferPeerError  = "peer_error"
+)
+
+// RecordDirectOffer records the answer to one ask for a direct listener.
+func RecordDirectOffer(result string) {
+	DirectOffers.WithLabelValues(result).Inc()
 }
 
 // RecordCacheServeLocality records a cache body read as served locally or

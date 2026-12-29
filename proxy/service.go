@@ -93,6 +93,10 @@ func (s *Service) cacheMissStatus(bypassCache bool) string {
 
 // Service provides the core caching proxy logic.
 type Service struct {
+	// directOffers answers clients that ask for an object's direct listener;
+	// nil when the node has none configured.
+	directOffers *DirectOffers
+
 	forwarder                   RequestForwarder
 	cache                       *cache.Cache
 	config                      *config.Config

@@ -127,6 +127,21 @@ and header authentication, or AWS chunk-signing markers. Its credential store
 holds permanent key pairs and cannot validate a session token's lifetime or policy.
 Header-authenticated requests retain their payload-hash requirement.
 
+## Direct read listener
+
+The optional [direct read listener](direct-reads.md) serves signed object reads
+on a second port, for clients that reach the S3 API port only over a slow
+private network. It adds no credential and no trust decision of its own:
+
+- Requests go through the same signature validation and authorization as the
+  S3 API port. Writes, deletes, subresources and the operational endpoints are
+  not routed there.
+- Its TLS key exists only in memory and changes on restart. Clients learn the
+  key's SHA-256 pin from a response on the S3 API port and refuse any other key,
+  so a signed URL is never sent to an endpoint the S3 API port did not vouch for.
+- Nodes exchange their endpoints over the cache gRPC port, under the same
+  cluster authentication as cache traffic.
+
 ## Access Control Flow
 
 ```text
