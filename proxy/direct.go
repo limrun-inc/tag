@@ -9,8 +9,6 @@ import (
 	"github.com/tigrisdata/tag/cache"
 	"github.com/tigrisdata/tag/direct"
 	"github.com/tigrisdata/tag/metrics"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // directPeerTimeout bounds the question to an object's owner, so a slow peer
@@ -53,7 +51,7 @@ func (s *Service) takeDirectAsk(r *http.Request) *http.Request {
 // that owner over the cluster network before serving it. Block-cached objects
 // have no single owner and get no offer.
 func (s *Service) directOffer(ctx context.Context, bucket, key string, meta *cache.CachedObjectMeta) string {
-	if s.directOffers == nil || ctx.Value(directAskKey{}) == nil {
+	if ctx.Value(directAskKey{}) == nil {
 		return ""
 	}
 	local, peerAddr, known := s.cache.BodyOwner(bucket, key, meta)
@@ -78,10 +76,6 @@ func (s *Service) directOffer(ctx context.Context, bucket, key string, meta *cac
 		_, err = direct.ParseEndpoint(offer)
 	}
 	switch {
-	case status.Code(err) == codes.Unimplemented:
-		// A peer from before the direct listener existed, during a rolling upgrade.
-		metrics.RecordDirectOffer(metrics.DirectOfferNoListener)
-		return ""
 	case err != nil:
 		log.Warn().Err(err).Str("peer", peerAddr).Msg("Could not get the direct endpoint of the object's owner; serving without an offer")
 		metrics.RecordDirectOffer(metrics.DirectOfferPeerError)

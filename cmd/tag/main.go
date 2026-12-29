@@ -296,7 +296,7 @@ func main() {
 			grpcToken := auth.DeriveGRPCAuthToken(accessKey, secretKey)
 			embeddedCfg.GRPCServerOptions = append(embeddedCfg.GRPCServerOptions, auth.GRPCServerOptions(grpcToken)...)
 			embeddedCfg.GRPCDialOptions = auth.GRPCDialOptions(grpcToken)
-			peerDialOpts = auth.GRPCDialOptions(grpcToken)
+			peerDialOpts = embeddedCfg.GRPCDialOptions
 			log.Info().Msg("Cache gRPC auth enabled")
 		}
 
@@ -403,7 +403,7 @@ func main() {
 		peers := direct.NewPeers(peerDialOpts)
 		defer peers.Close()
 		service.SetDirectOffers(&proxy.DirectOffers{Local: directListener.Endpoint, Peers: peers})
-		server.EnableDirect(cfg.Server.BindIP, directListener.port, directListener.cert)
+		server.EnableDirect(cfg.Server.BindIP, cfg.Server.DirectPort, directListener.cert)
 		go func() {
 			err := server.StartDirect(func(net.Addr) { directListener.setServing(true) })
 			directListener.setServing(false)

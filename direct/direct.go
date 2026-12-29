@@ -65,7 +65,7 @@ func ParseEndpoint(s string) (Endpoint, error) {
 	if e.Addr, err = netip.ParseAddrPort(addr); err != nil {
 		return Endpoint{}, fmt.Errorf("direct endpoint address: %w", err)
 	}
-	if !e.Addr.Addr().IsValid() || e.Addr.Addr().IsUnspecified() || e.Addr.Port() == 0 {
+	if e.Addr.Addr().IsUnspecified() || e.Addr.Port() == 0 {
 		return Endpoint{}, errors.New("direct endpoint address: want a routable IP address and a port")
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(pin, pinPrefix))

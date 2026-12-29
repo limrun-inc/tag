@@ -20,6 +20,8 @@ const peerMethod = "/tag.direct.v1.Direct/Endpoint"
 // PeerServerOption makes the cache cluster's gRPC server answer peerMethod with
 // what endpoint returns. It rides on that server so the answer crosses the same
 // network, and passes the same interceptors, as cache traffic between nodes.
+// A gRPC server has one unknown-service handler, so a later option of this kind
+// replaces this one.
 func PeerServerOption(endpoint func() string) grpc.ServerOption {
 	return grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
 		method, _ := grpc.MethodFromServerStream(stream)
@@ -50,15 +52,19 @@ func NewPeers(dialOpts []grpc.DialOption) *Peers {
 }
 
 // Endpoint asks the node at addr, its cache gRPC address, for its endpoint in
-// wire form. A node without a direct listener answers with an empty string; one
-// that predates the listener answers with an error.
+// wire form. A node without a direct listener answers with an empty string, and
+// so does a node that predates the listener, as one is during a rolling upgrade.
 func (p *Peers) Endpoint(ctx context.Context, addr string) (string, error) {
 	conn, err := p.conn(addr)
 	if err != nil {
 		return "", err
 	}
 	var out wrapperspb.StringValue
-	if err := conn.Invoke(ctx, peerMethod, &emptypb.Empty{}, &out); err != nil {
+	err = conn.Invoke(ctx, peerMethod, &emptypb.Empty{}, &out)
+	if status.Code(err) == codes.Unimplemented {
+		return "", nil
+	}
+	if err != nil {
 		return "", err
 	}
 	return out.GetValue(), nil

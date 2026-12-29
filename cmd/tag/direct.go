@@ -11,11 +11,10 @@ import (
 	"github.com/tigrisdata/tag/metrics"
 )
 
-// directListener is what the direct read listener needs at start: the port, the
-// key pair generated for this run, and the endpoint peers and clients are told
-// while the port is bound.
+// directListener is what the direct read listener needs at start: the key pair
+// generated for this run, and the endpoint peers and clients are told while the
+// port is bound.
 type directListener struct {
-	port     int
 	cert     tls.Certificate
 	endpoint string
 	serving  atomic.Bool
@@ -41,7 +40,6 @@ func newDirectListener(cfg *config.ServerConfig) *directListener {
 		return nil
 	}
 	return &directListener{
-		port:     cfg.DirectPort,
 		cert:     cert,
 		endpoint: direct.Endpoint{Addr: addr, Pin: pin}.String(),
 	}
