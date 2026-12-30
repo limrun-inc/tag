@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/tigrisdata/tag/auth"
 	"github.com/tigrisdata/tag/cache"
+	"github.com/tigrisdata/tag/direct"
 	"github.com/tigrisdata/tag/metrics"
 	"github.com/tigrisdata/tag/proxy/broadcast"
 	"github.com/tigrisdata/tag/s3err"
@@ -70,6 +71,10 @@ type lazyCommitWriter struct {
 	rangeStart    int64
 	rangeEnd      int64
 	rangeTotal    int64
+
+	// directOffer, when set, runs once the cache has produced the body's first
+	// chunk. Its answer, unless empty, goes out as direct.OfferHeader.
+	directOffer func() string
 }
 
 func (cw *lazyCommitWriter) Write(p []byte) (int, error) {
@@ -80,6 +85,11 @@ func (cw *lazyCommitWriter) Write(p []byte) (int, error) {
 		if cw.rangeResponse {
 			cw.meta.WriteHeaders(cw.w, cache.WithRangeHeaders(cw.rangeStart, cw.rangeEnd, cw.rangeTotal))
 			writeCacheStatus(cw.w, XCacheHit)
+			if cw.directOffer != nil {
+				if offer := cw.directOffer(); offer != "" {
+					cw.w.Header().Set(direct.OfferHeader, offer)
+				}
+			}
 			cw.w.WriteHeader(http.StatusPartialContent)
 		} else {
 			cw.meta.WriteHeaders(cw.w)
@@ -102,6 +112,7 @@ func (cw *lazyCommitWriter) Write(p []byte) (int, error) {
 // Supports conditional requests (If-None-Match, If-Modified-Since).
 // Supports client-triggered cache revalidation via Cache-Control: no-cache/max-age=0.
 func (s *Service) HandleGetObject(w http.ResponseWriter, r *http.Request) error {
+	r = s.takeDirectAsk(r)
 	if s.config.IsTiered() {
 		return s.handleTieredObject(w, r)
 	}
@@ -833,6 +844,7 @@ func (s *Service) serveRangeFromCache(
 		rangeStart:    rng.start,
 		rangeEnd:      rng.end,
 		rangeTotal:    meta.ContentLength,
+		directOffer:   func() string { return s.directOffer(r.Context(), bucket, key, meta) },
 	}
 	streamErr := readCacheStream(ctx, cw, func(readCtx context.Context, dest io.Writer) error {
 		return s.cache.GetRangeStream(readCtx, bucket, key, meta.BodyDiscriminator(), rng.start, rng.end, dest)

@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"math"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -160,6 +161,14 @@ type ServerConfig struct {
 	PprofEnabled bool   `yaml:"pprof_enabled"` // Enable pprof endpoints (default: false)
 	TLSCertFile  string `yaml:"tls_cert_file"` // Path to TLS certificate file (PEM format)
 	TLSKeyFile   string `yaml:"tls_key_file"`  // Path to TLS private key file (PEM format)
+	// DirectPort is the port of the direct read listener: a TLS 1.3 port that
+	// serves only signed object reads, with a key pair generated at start. 0
+	// disables it. It needs DirectAdvertiseAddr.
+	DirectPort int `yaml:"direct_port"`
+	// DirectAdvertiseAddr is the IP address and port clients reach the direct
+	// read listener at, for example "203.0.113.7:8443". It may differ from the
+	// bind address and DirectPort when a port mapping sits in front of the node.
+	DirectAdvertiseAddr string `yaml:"direct_advertise_addr"`
 	// MaxInflightRequests bounds concurrently-served S3 requests; excess requests
 	// are shed with 503 SlowDown so overload becomes backpressure rather than
 	// unbounded goroutine/thread/memory growth. 0 or unset uses
@@ -170,6 +179,28 @@ type ServerConfig struct {
 	// admission slot. Excess is shed with 503 SlowDown. Tiered mode only. 0 or unset
 	// uses DefaultServerMaxUpstreamReads; a negative value disables the limit.
 	MaxUpstreamReads int `yaml:"max_upstream_reads"`
+}
+
+// DirectConfigured reports whether any direct read listener setting is present.
+func (s *ServerConfig) DirectConfigured() bool {
+	return s.DirectPort != 0 || s.DirectAdvertiseAddr != ""
+}
+
+// DirectAdvertise returns the address clients reach the direct read listener
+// at. It fails unless both settings are present and the address is an IP
+// literal with a port, since clients refuse a name.
+func (s *ServerConfig) DirectAdvertise() (netip.AddrPort, error) {
+	if s.DirectPort < 1 || s.DirectPort > 65535 {
+		return netip.AddrPort{}, fmt.Errorf("direct_port %d is not a port", s.DirectPort)
+	}
+	addr, err := netip.ParseAddrPort(s.DirectAdvertiseAddr)
+	if err != nil {
+		return netip.AddrPort{}, fmt.Errorf("direct_advertise_addr %q is not an IP address and port: %w", s.DirectAdvertiseAddr, err)
+	}
+	if addr.Addr().IsUnspecified() || addr.Port() == 0 {
+		return netip.AddrPort{}, fmt.Errorf("direct_advertise_addr %q is not an address clients can reach", s.DirectAdvertiseAddr)
+	}
+	return addr, nil
 }
 
 // TLSEnabled returns whether TLS is configured.
@@ -877,6 +908,20 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if keyFile := os.Getenv("TAG_TLS_KEY_FILE"); keyFile != "" {
 		cfg.Server.TLSKeyFile = keyFile
+	}
+
+	// Direct read listener from environment
+	if val := os.Getenv("TAG_DIRECT_PORT"); val != "" {
+		if n, err := strconv.Atoi(val); err == nil {
+			cfg.Server.DirectPort = n
+		} else {
+			// Kept out of range so the listener reports the setting as invalid
+			// instead of silently staying off.
+			cfg.Server.DirectPort = -1
+		}
+	}
+	if val := os.Getenv("TAG_DIRECT_ADVERTISE_ADDR"); val != "" {
+		cfg.Server.DirectAdvertiseAddr = val
 	}
 
 	// Override operating mode from environment

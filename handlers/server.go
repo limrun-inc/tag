@@ -51,6 +51,9 @@ type Server struct {
 	// which is what a gateway without a cache is.
 	health HealthChecker
 
+	// directServer is the direct read listener, nil unless EnableDirect was called.
+	directServer *http.Server
+
 	handlerState    atomic.Uint64
 	handlerDoneOnce sync.Once
 	handlersDone    chan struct{}
@@ -408,6 +411,7 @@ func (s *Server) Stop(ctx context.Context) error {
 	s.closeHandlerAdmission()
 
 	log.Info().Msg("Stopping HTTP server")
+	directDrained := s.shutdownDirect(ctx)
 	err := server.Shutdown(ctx)
 	var closeErr error
 	var stopDeadline func() bool
@@ -419,7 +423,7 @@ func (s *Server) Stop(ctx context.Context) error {
 		if s.cancelRequests != nil {
 			s.cancelRequests()
 		}
-		closeErr = server.Close()
+		closeErr = s.closeServers()
 		joinStart = s.warnHandlerJoinPastDeadline(err)
 	} else {
 		closeResult := make(chan error, 1)
@@ -428,7 +432,7 @@ func (s *Server) Stop(ctx context.Context) error {
 			if s.cancelRequests != nil {
 				s.cancelRequests()
 			}
-			closeResultErr := server.Close()
+			closeResultErr := s.closeServers()
 			// Written before the send so the receive below publishes it.
 			joinStart = s.warnHandlerJoinPastDeadline(ctx.Err())
 			closeResult <- closeResultErr
@@ -444,6 +448,11 @@ func (s *Server) Stop(ctx context.Context) error {
 	}
 	if s.cancelRequests != nil {
 		s.cancelRequests()
+	}
+	// Every handler has returned, so the direct listener's drain ends here or at
+	// the deadline, whose error the check below already reports.
+	if directErr := <-directDrained; directErr != nil && !errors.Is(directErr, ctx.Err()) {
+		err = errors.Join(err, directErr)
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
 		err = errors.Join(err, ctxErr)

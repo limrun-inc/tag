@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -21,6 +22,7 @@ import (
 	"github.com/tigrisdata/tag/auth"
 	"github.com/tigrisdata/tag/cache"
 	"github.com/tigrisdata/tag/config"
+	"github.com/tigrisdata/tag/direct"
 	"github.com/tigrisdata/tag/handlers"
 	"github.com/tigrisdata/tag/health"
 	"github.com/tigrisdata/tag/metrics"
@@ -239,6 +241,11 @@ func main() {
 		log.Warn().Msg("No credentials loaded - TAG will reject all requests")
 	}
 
+	directListener := newDirectListener(&cfg.Server)
+	// peerDialOpts are the credentials cache traffic between nodes carries; the
+	// question for a peer's direct endpoint carries the same.
+	var peerDialOpts []grpc.DialOption
+
 	// 2. Initialize cache (embedded or disabled based on config)
 	var objectCache *cache.Cache
 	var cacheHealth *health.Checker
@@ -265,6 +272,9 @@ func main() {
 			SeedNodes:         cfg.Cache.SeedNodes,
 			GRPCServerOptions: []grpc.ServerOption{grpc.KeepaliveEnforcementPolicy(cacheGRPCKeepalivePolicy())},
 		}
+		// Registered on every node, so a node without a direct listener answers
+		// its peers with "none" instead of an error.
+		embeddedCfg.GRPCServerOptions = append(embeddedCfg.GRPCServerOptions, direct.PeerServerOption(directListener.Endpoint))
 
 		// Advanced storage tuning. Defaults are applied by config.applyDefaults;
 		// the top-level embedded.Config fields (DiskPath, TTL, etc.) still take
@@ -286,6 +296,7 @@ func main() {
 			grpcToken := auth.DeriveGRPCAuthToken(accessKey, secretKey)
 			embeddedCfg.GRPCServerOptions = append(embeddedCfg.GRPCServerOptions, auth.GRPCServerOptions(grpcToken)...)
 			embeddedCfg.GRPCDialOptions = auth.GRPCDialOptions(grpcToken)
+			peerDialOpts = embeddedCfg.GRPCDialOptions
 			log.Info().Msg("Cache gRPC auth enabled")
 		}
 
@@ -387,6 +398,19 @@ func main() {
 	}
 	if cacheHealth != nil {
 		server.SetHealth(cacheHealth)
+	}
+	if directListener != nil {
+		peers := direct.NewPeers(peerDialOpts)
+		defer peers.Close()
+		service.SetDirectOffers(&proxy.DirectOffers{Local: directListener.Endpoint, Peers: peers})
+		server.EnableDirect(cfg.Server.BindIP, cfg.Server.DirectPort, directListener.cert)
+		go func() {
+			err := server.StartDirect(func(net.Addr) { directListener.setServing(true) })
+			directListener.setServing(false)
+			if err != nil && err != http.ErrServerClosed {
+				log.Error().Err(err).Msg("Direct read listener stopped; the main port keeps serving every request")
+			}
+		}()
 	}
 
 	// Start HTTP server in goroutine

@@ -27,6 +27,23 @@ func (c *embeddedBlockCacheClient) PutBlockBytes(ctx context.Context, key string
 	return cache.PutRemoteBlockBytes(ctx, c.Operations(), key, data, ttlSeconds)
 }
 
+// KeyOwner names the node that owns key: this node, or a peer by the gRPC
+// address the cluster routes cache requests to. See cache.BodyOwner.
+func (c *embeddedBlockCacheClient) KeyOwner(key string) (local bool, peerAddr string, err error) {
+	coord := c.Coordinator()
+	if coord == nil {
+		return true, "", nil
+	}
+	node, err := coord.GetNodeForKey(key)
+	if err != nil {
+		return false, "", err
+	}
+	if node.ID == coord.GetLocalNodeID() {
+		return true, "", nil
+	}
+	return false, node.ListenAddress, nil
+}
+
 // IsOverBudget tells the cache layer that a PutStreamSheddable error (promoted
 // from embedded.Client) is the owning node's over-budget refusal, which the
 // cache reports as cache.ErrPopulateShed. See cache.OverBudgetClassifier.

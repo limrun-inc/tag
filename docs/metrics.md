@@ -201,6 +201,55 @@ tag_cache_size_bytes / <max_disk_usage_bytes>
 > including fragmentation and not-yet-compacted tombstones) directly at `/metrics`.
 > `tag_cache_size_bytes` is the stable, TAG-owned name for the logical size.
 
+### Direct Read Metrics
+
+Metrics of the [direct read listener](direct-reads.md).
+
+#### tag_direct_listener_up
+
+**Type:** Gauge
+
+`1` while the direct read listener serves, `0` when it is configured but not
+serving (invalid settings, or the port could not be bound). The metric exists
+only on nodes configured with a direct listener.
+
+```promql
+# Nodes whose configured direct listener is down
+tag_direct_listener_up == 0
+```
+
+#### tag_direct_offers_total
+
+**Type:** Counter
+
+Answers to ranged cache hits that asked for a direct listener.
+
+| Label    | Description |
+| -------- | ----------- |
+| `result` | `local` (this node owns the object and offered its own listener), `peer` (offered the owning node's listener), `no_listener` (the owner has none), `no_owner` (block-cached object, or ownership unknown), `peer_error` (the owner could not be asked or gave an invalid answer) |
+
+```promql
+# Share of asks that got an offer
+sum(rate(tag_direct_offers_total{result=~"local|peer"}[5m])) / sum(rate(tag_direct_offers_total[5m]))
+```
+
+#### tag_direct_responses_total
+
+**Type:** Counter
+
+Responses sent on the direct read listener, by HTTP status `code`.
+
+#### tag_direct_bytes_total
+
+**Type:** Counter
+
+Response body bytes sent on the direct read listener.
+
+```promql
+# Direct read throughput per node
+rate(tag_direct_bytes_total[1m])
+```
+
 ### Broadcast Metrics
 
 #### tag_broadcast_shared_total

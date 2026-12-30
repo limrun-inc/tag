@@ -49,6 +49,8 @@ TAG can be configured via a YAML configuration file and/or environment variables
 | `TAG_TLS_CERT_FILE`               | Path to TLS certificate file (PEM format)                                       | (none)                   |
 | `TAG_TLS_KEY_FILE`                | Path to TLS private key file (PEM format)                                       | (none)                   |
 | `TAG_PPROF_ENABLED`               | Enable pprof endpoints (`true` or `1`)                                          | `false`                  |
+| `TAG_DIRECT_PORT`                 | Port of the direct read listener (see [direct-reads.md](direct-reads.md))       | (disabled)               |
+| `TAG_DIRECT_ADVERTISE_ADDR`       | IP address and port clients reach the direct read listener at                   | (none)                   |
 
 ## Configuration File
 
@@ -101,6 +103,16 @@ server:
   # Must be set together with tls_cert_file
   # Default: "" (TLS disabled, serves HTTP)
   tls_key_file: ""
+
+  # Port of the direct read listener: a TLS 1.3 port that serves only signed
+  # object reads, with a key pair generated at start (see direct-reads.md).
+  # Default: 0 (disabled). Override with TAG_DIRECT_PORT env var
+  direct_port: 0
+
+  # IP address and port clients reach the direct read listener at, for example
+  # "203.0.113.7:8443". Required when direct_port is set.
+  # Override with TAG_DIRECT_ADVERTISE_ADDR env var
+  direct_advertise_addr: ""
 
 # Upstream Tigris configuration
 upstream:
@@ -352,6 +364,8 @@ Controls the HTTP server settings.
 | `pprof_enabled`         | bool   | `false`     | Enable pprof profiling endpoints                                                                                                                                      |
 | `tls_cert_file`         | string | `""`        | Path to TLS certificate file (PEM)                                                                                                                                    |
 | `tls_key_file`          | string | `""`        | Path to TLS private key file (PEM)                                                                                                                                    |
+| `direct_port`           | int    | `0`         | Port of the [direct read listener](direct-reads.md); `0` disables it                                                                                                  |
+| `direct_advertise_addr` | string | `""`        | IP address and port clients reach the direct read listener at; required with `direct_port`                                                                            |
 | `max_inflight_requests` | int    | `1024`      | Max concurrently-served S3 requests before shedding with 503 SlowDown (`0`/unset = default, negative = disabled). `/health`, `/metrics`, `/debug/pprof/*` are exempt. |
 | `max_upstream_reads` | int | `256` | Tiered mode: max concurrent GETs whose body is relayed from upstream (upstream-tier objects and unvalidated requests); excess is shed with 503 SlowDown so large relays cannot hold every in-flight slot (`0`/unset = default, negative = disabled). Metrics: `tag_tiered_upstream_reads_inflight`, `tag_tiered_upstream_read_shed_total`. |
 
