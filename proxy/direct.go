@@ -3,9 +3,12 @@ package proxy
 import (
 	"context"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"github.com/tigrisdata/tag/auth"
 	"github.com/tigrisdata/tag/cache"
 	"github.com/tigrisdata/tag/direct"
 	"github.com/tigrisdata/tag/metrics"
@@ -32,17 +35,26 @@ func (s *Service) SetDirectOffers(offers *DirectOffers) {
 type directAskKey struct{}
 
 // takeDirectAsk moves the client's ask for a direct offer from the request
-// header into the request context, so the header never travels upstream with a
-// forwarded request.
+// header into the request context, so the header does not travel upstream with
+// a forwarded request. A header that the client's signature covers stays:
+// without it the signature fails here and at the upstream.
 func (s *Service) takeDirectAsk(r *http.Request) *http.Request {
 	if _, asked := r.Header[direct.AcceptHeader]; !asked {
 		return r
 	}
-	r.Header.Del(direct.AcceptHeader)
+	if !signsHeader(r, direct.AcceptHeader) {
+		r.Header.Del(direct.AcceptHeader)
+	}
 	if s.directOffers == nil {
 		return r
 	}
 	return r.WithContext(context.WithValue(r.Context(), directAskKey{}, true))
+}
+
+// signsHeader reports whether the request's signature covers the named header.
+func signsHeader(r *http.Request, name string) bool {
+	info, err := auth.ParseAuthInfo(r)
+	return err == nil && slices.Contains(info.SignedHeaders, strings.ToLower(name))
 }
 
 // directOffer is the value of direct.OfferHeader for a ranged read of a cached

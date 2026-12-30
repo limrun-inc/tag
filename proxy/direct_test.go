@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	cacheclient "github.com/tigrisdata/ocache/client"
 	"github.com/tigrisdata/tag/auth"
@@ -146,23 +147,62 @@ func TestBlockCachedObjectHasNoSingleOwner(t *testing.T) {
 	}
 }
 
-func TestDirectAskNeverReachesTheUpstream(t *testing.T) {
-	var forwarded http.Header
-	mock := &mockForwarder{doRequestFunc: func(_ context.Context, r *http.Request, _, _ string) (*http.Response, error) {
-		forwarded = r.Header.Clone()
-		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("body"))}, nil
-	}}
-	svc, _ := newTestService(mock, false)
-	defer svc.Stop()
-	r := httptest.NewRequest(http.MethodGet, "/bucket/key", nil)
-	r.Header.Set(direct.AcceptHeader, "1")
-	if err := svc.HandleGetObject(httptest.NewRecorder(), r); err != nil {
+func TestDirectAskReachesTheUpstreamOnlyWhenSigned(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		signedHeaders string
+		reaches       bool
+	}{
+		{"an unsigned ask stays here", "host;x-amz-date", false},
+		// Without the header the upstream could not verify the client's signature.
+		{"a signed ask travels with its signature", "host;x-amz-date;x-tag-accept-direct", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var forwarded http.Header
+			mock := &mockForwarder{doRequestFunc: func(_ context.Context, r *http.Request, _, _ string) (*http.Response, error) {
+				forwarded = r.Header.Clone()
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("body"))}, nil
+			}}
+			svc, _ := newTestService(mock, false)
+			defer svc.Stop()
+			r := httptest.NewRequest(http.MethodGet, "/bucket/key", nil)
+			r.Header.Set(direct.AcceptHeader, "1")
+			r.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=key/20260101/auto/s3/aws4_request, SignedHeaders="+tc.signedHeaders+", Signature="+strings.Repeat("0", 64))
+			if err := svc.HandleGetObject(httptest.NewRecorder(), r); err != nil {
+				t.Fatal(err)
+			}
+			if forwarded == nil {
+				t.Fatal("the request did not reach the upstream")
+			}
+			if _, reached := forwarded[direct.AcceptHeader]; reached != tc.reaches {
+				t.Fatalf("the direct ask reached the upstream = %v, want %v", reached, tc.reaches)
+			}
+		})
+	}
+}
+
+// A cached entry whose body is gone is answered by the upstream, so the node
+// must not ask the owner for an offer that no response will carry.
+func TestNoDirectOfferIsLookedUpForAMissingBody(t *testing.T) {
+	cfg := config.NewDefault()
+	memCache := cacheclient.NewMemoryCache()
+	svc := NewService(&mockForwarder{}, cache.NewCacheWithClient(&ownedCache{MemoryCache: memCache}, &cfg.Cache), cfg)
+	t.Cleanup(svc.Stop)
+	lookups := 0
+	svc.SetDirectOffers(&DirectOffers{Local: func() string { lookups++; return localEndpoint }})
+	meta := wholeObjectMeta()
+	if err := memCache.Put(context.Background(), cache.MakeBodyKey(meta.Bucket, meta.Key, meta.ETag), []byte{}, 60); err != nil {
 		t.Fatal(err)
 	}
-	if forwarded == nil {
-		t.Fatal("the request did not reach the upstream")
+	r := httptest.NewRequest(http.MethodGet, "/bucket/key", nil)
+	r.Header.Set(direct.AcceptHeader, "1")
+	r = svc.takeDirectAsk(r)
+	w := httptest.NewRecorder()
+	served, _ := svc.serveRangeFromCache(r.Context(), w, r, meta.Bucket, meta.Key, meta, "bytes=0-3", time.Now())
+	if served {
+		t.Fatal("an empty body was served")
 	}
-	if _, ok := forwarded[direct.AcceptHeader]; ok {
-		t.Fatal("the direct ask reached the upstream")
+	if lookups != 0 || w.Header().Get(direct.OfferHeader) != "" {
+		t.Fatalf("offer lookups = %d, header = %q for a read the cache did not serve", lookups, w.Header().Get(direct.OfferHeader))
 	}
 }

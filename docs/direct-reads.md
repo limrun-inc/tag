@@ -12,7 +12,8 @@ direct listener does not work.
 ## How it works
 
 1. A client sends a ranged `GET` to the S3 API port with the request header
-   `X-Tag-Accept-Direct: 1`.
+   `X-Tag-Accept-Direct: 1`. The signature may cover the header or leave it
+   out. TAG forwards the header upstream only when the signature covers it.
 2. On a cache hit, TAG answers as usual and adds a response header that names
    the direct listener of the node holding the object:
 

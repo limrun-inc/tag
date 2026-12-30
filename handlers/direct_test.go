@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/tigrisdata/tag/auth"
 	"github.com/tigrisdata/tag/cache"
 	"github.com/tigrisdata/tag/config"
@@ -106,6 +108,24 @@ func (d *directTestServer) signed(t *testing.T, method, path string) *http.Reque
 	return req
 }
 
+// signedWithAsk is a GET whose signature covers the direct ask header, as an
+// SDK's does when the header is set before signing.
+func (d *directTestServer) signedWithAsk(t *testing.T, path string) *http.Request {
+	t.Helper()
+	req := d.unsigned(t, http.MethodGet, path)
+	req.Header.Set(direct.AcceptHeader, "1")
+	const emptyBodyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	req.Header.Set("X-Amz-Content-Sha256", emptyBodyHash)
+	credentials := aws.Credentials{AccessKeyID: directTestAccessKey, SecretAccessKey: directTestSecretKey}
+	if err := v4.NewSigner().SignHTTP(context.Background(), credentials, req, emptyBodyHash, "s3", "auto", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(req.Header.Get("Authorization"), strings.ToLower(direct.AcceptHeader)) {
+		t.Fatalf("the signature does not cover the ask: %s", req.Header.Get("Authorization"))
+	}
+	return req
+}
+
 // forged is a GET signed with a secret the gateway does not hold for the key.
 func (d *directTestServer) forged(t *testing.T, path string) *http.Request {
 	t.Helper()
@@ -155,6 +175,7 @@ func TestDirectListenerServesOnlySignedObjectReads(t *testing.T) {
 	}{
 		{"signed GET of an object", d.signed(t, http.MethodGet, "/bucket/dir/object"), http.StatusOK, true},
 		{"signed HEAD of an object", d.signed(t, http.MethodHead, "/bucket/dir/object"), http.StatusOK, true},
+		{"GET whose signature covers the direct ask", d.signedWithAsk(t, "/bucket/dir/object"), http.StatusOK, true},
 		{"unsigned GET of an object", d.unsigned(t, http.MethodGet, "/bucket/dir/object"), http.StatusBadRequest, false},
 		{"GET signed with another secret", d.forged(t, "/bucket/dir/object"), http.StatusForbidden, false},
 		{"signed PUT", d.signed(t, http.MethodPut, "/bucket/dir/object"), http.StatusMethodNotAllowed, false},
